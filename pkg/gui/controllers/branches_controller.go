@@ -6,14 +6,16 @@ import (
 	"strconv"
 
 	"github.com/jesseduffield/gocui"
+	"github.com/samber/lo"
+
 	"github.com/jesseduffield/lazygit/pkg/commands/git_commands"
 	"github.com/jesseduffield/lazygit/pkg/commands/models"
 	"github.com/jesseduffield/lazygit/pkg/gui/context"
 	"github.com/jesseduffield/lazygit/pkg/gui/controllers/helpers"
+	"github.com/jesseduffield/lazygit/pkg/gui/presentation/icons"
 	"github.com/jesseduffield/lazygit/pkg/gui/style"
 	"github.com/jesseduffield/lazygit/pkg/gui/types"
 	"github.com/jesseduffield/lazygit/pkg/utils"
-	"github.com/samber/lo"
 )
 
 type BranchesController struct {
@@ -206,10 +208,13 @@ func (self *BranchesController) GetOnRenderToMain() func() {
 				)
 
 				if pr, ok := prs[branch.Name]; ok {
-					ptyTask.Prefix = fmt.Sprintf("%s %s (%s)\n\n",
+					ptyTask.Prefix = fmt.Sprintf("%s %s %s %s\n%s\n\n",
+						icons.IconForRemoteUrl(pr.Url),
 						coloredPrNumber(pr),
-						style.FgYellow.Sprint(style.PrintHyperlink(pr.Title, pr.Url)),
-						pr.State)
+						style.FgWhite.SetBold().Sprint(style.PrintHyperlink(pr.Title, pr.Url)),
+						statusPill(pr),
+						style.FgBlackLighter.Sprint("────────────────────────────────────────────────────────"),
+					)
 				}
 			}
 
@@ -225,13 +230,31 @@ func (self *BranchesController) GetOnRenderToMain() func() {
 }
 
 func coloredPrNumber(pr *models.GithubPullRequest) string {
-	return prColor(pr.State).Sprint("#" + strconv.Itoa(pr.Number))
+	return prColor(pr.State, pr.IsDraft).Sprint("#" + strconv.Itoa(pr.Number))
 }
 
-func prColor(state string) style.TextStyle {
+func statusPill(pr *models.GithubPullRequest) string {
+	fg := prColor(pr.State, pr.IsDraft)
+
+	state := pr.State
+	if pr.IsDraft {
+		state = "DRAFT"
+	}
+
+	return fmt.Sprintf("%s%s%s",
+		fg.Sprint(""),
+		fg.Sprint(state),
+		fg.Sprint(""),
+	)
+}
+
+func prColor(state string, isDraft bool) style.TextStyle {
+	if isDraft {
+		return style.FgBlackLighter
+	}
 	switch state {
 	case "OPEN":
-		return style.FgGreen
+		return style.FgBlue
 	case "CLOSED":
 		return style.FgRed
 	case "MERGED":
@@ -319,24 +342,26 @@ func (self *BranchesController) viewUpstreamOptions(selectedBranch *models.Branc
 	setUpstreamItem := &types.MenuItem{
 		LabelColumns: []string{self.c.Tr.SetUpstream},
 		OnPress: func() error {
-			return self.c.Helpers().Upstream.PromptForUpstreamWithoutInitialContent(selectedBranch, func(upstream string) error {
-				upstreamRemote, upstreamBranch, err := self.c.Helpers().Upstream.ParseUpstream(upstream)
-				if err != nil {
-					return err
-				}
+			return self.c.Helpers().Upstream.PromptForUpstreamWithoutInitialContent(
+				selectedBranch, func(upstream string) error {
+					upstreamRemote, upstreamBranch, err :=
+						self.c.Helpers().Upstream.ParseUpstream(upstream)
+					if err != nil {
+						return err
+					}
 
-				if err := self.c.Git().Branch.SetUpstream(upstreamRemote, upstreamBranch, selectedBranch.Name); err != nil {
-					return err
-				}
-				self.c.Refresh(types.RefreshOptions{
-					Mode: types.SYNC,
-					Scope: []types.RefreshableView{
-						types.BRANCHES,
-						types.COMMITS,
-					},
+					if err := self.c.Git().Branch.SetUpstream(upstreamRemote, upstreamBranch, selectedBranch.Name); err != nil {
+						return err
+					}
+					self.c.Refresh(types.RefreshOptions{
+						Mode: types.SYNC,
+						Scope: []types.RefreshableView{
+							types.BRANCHES,
+							types.COMMITS,
+						},
+					})
+					return nil
 				})
-				return nil
-			})
 		},
 		Key: 's',
 	}
@@ -510,7 +535,9 @@ func (self *BranchesController) forceCheckout() error {
 		Prompt: message,
 		HandleConfirm: func() error {
 			self.c.LogAction(self.c.Tr.Actions.ForceCheckoutBranch)
-			if err := self.c.Git().Branch.Checkout(branch.Name, git_commands.CheckoutOptions{Force: true}); err != nil {
+			if err := self.c.Git().Branch.Checkout(branch.Name, git_commands.CheckoutOptions{
+				Force: true,
+			}); err != nil {
 				return err
 			}
 			self.c.Refresh(types.RefreshOptions{Mode: types.ASYNC})
@@ -603,7 +630,9 @@ func (self *BranchesController) delete(branches []*models.Branch) error {
 		},
 	}
 	if isBranchCheckedOut {
-		localDeleteItem.DisabledReason = &types.DisabledReason{Text: self.c.Tr.CantDeleteCheckOutBranch}
+		localDeleteItem.DisabledReason = &types.DisabledReason{
+			Text: self.c.Tr.CantDeleteCheckOutBranch,
+		}
 	}
 
 	remoteDeleteItem := &types.MenuItem{
@@ -627,7 +656,9 @@ func (self *BranchesController) delete(branches []*models.Branch) error {
 		},
 	}
 	if isBranchCheckedOut {
-		deleteBothItem.DisabledReason = &types.DisabledReason{Text: self.c.Tr.CantDeleteCheckOutBranch}
+		deleteBothItem.DisabledReason = &types.DisabledReason{
+			Text: self.c.Tr.CantDeleteCheckOutBranch,
+		}
 	} else if !hasUpstream {
 		deleteBothItem.DisabledReason = &types.DisabledReason{
 			Text: lo.Ternary(len(branches) > 1, self.c.Tr.UpstreamsNotSetError, self.c.Tr.UpstreamNotSetError),
@@ -674,41 +705,45 @@ func (self *BranchesController) fastForward(branch *models.Branch) error {
 
 	action := self.c.Tr.Actions.FastForwardBranch
 
-	return self.c.WithInlineStatus(branch, types.ItemOperationFastForwarding, context.LOCAL_BRANCHES_CONTEXT_KEY, func(task gocui.Task) error {
-		worktree, ok := self.worktreeForBranch(branch)
-		if ok {
-			self.c.LogAction(action)
+	return self.c.WithInlineStatus(branch, types.ItemOperationFastForwarding,
+		context.LOCAL_BRANCHES_CONTEXT_KEY, func(task gocui.Task) error {
+			worktree, ok := self.worktreeForBranch(branch)
+			if ok {
+				self.c.LogAction(action)
 
-			worktreeGitDir := ""
-			worktreePath := ""
-			// if it is the current worktree path, no need to specify the path
-			if !worktree.IsCurrent {
-				worktreeGitDir = worktree.GitDir
-				worktreePath = worktree.Path
+				worktreeGitDir := ""
+				worktreePath := ""
+				// if it is the current worktree path, no need to specify the path
+				if !worktree.IsCurrent {
+					worktreeGitDir = worktree.GitDir
+					worktreePath = worktree.Path
+				}
+
+				err := self.c.Git().Sync.Pull(
+					task,
+					git_commands.PullOptions{
+						RemoteName:      branch.UpstreamRemote,
+						BranchName:      branch.UpstreamBranch,
+						FastForwardOnly: true,
+						WorktreeGitDir:  worktreeGitDir,
+						WorktreePath:    worktreePath,
+					},
+				)
+				self.c.Refresh(types.RefreshOptions{Mode: types.ASYNC})
+				return err
 			}
 
-			err := self.c.Git().Sync.Pull(
-				task,
-				git_commands.PullOptions{
-					RemoteName:      branch.UpstreamRemote,
-					BranchName:      branch.UpstreamBranch,
-					FastForwardOnly: true,
-					WorktreeGitDir:  worktreeGitDir,
-					WorktreePath:    worktreePath,
-				},
+			self.c.LogAction(action)
+
+			err := self.c.Git().Sync.FastForward(
+				task, branch.Name, branch.UpstreamRemote, branch.UpstreamBranch,
 			)
-			self.c.Refresh(types.RefreshOptions{Mode: types.ASYNC})
+			self.c.Refresh(types.RefreshOptions{
+				Mode:  types.ASYNC,
+				Scope: []types.RefreshableView{types.BRANCHES},
+			})
 			return err
-		}
-
-		self.c.LogAction(action)
-
-		err := self.c.Git().Sync.FastForward(
-			task, branch.Name, branch.UpstreamRemote, branch.UpstreamBranch,
-		)
-		self.c.Refresh(types.RefreshOptions{Mode: types.ASYNC, Scope: []types.RefreshableView{types.BRANCHES}})
-		return err
-	})
+		})
 }
 
 func (self *BranchesController) createTag(branch *models.Branch) error {
@@ -723,7 +758,10 @@ func (self *BranchesController) createSortMenu() error {
 			if self.c.UserConfig().Git.LocalBranchSortOrder != sortOrder {
 				self.c.UserConfig().Git.LocalBranchSortOrder = sortOrder
 				self.c.Contexts().Branches.SetSelection(0)
-				self.c.Refresh(types.RefreshOptions{Mode: types.ASYNC, Scope: []types.RefreshableView{types.BRANCHES}})
+				self.c.Refresh(types.RefreshOptions{
+					Mode:  types.ASYNC,
+					Scope: []types.RefreshableView{types.BRANCHES},
+				})
 				return nil
 			}
 			return nil
@@ -742,7 +780,8 @@ func (self *BranchesController) rename(branch *models.Branch) error {
 			InitialContent: branch.Name,
 			HandleConfirm: func(newBranchName string) error {
 				self.c.LogAction(self.c.Tr.Actions.RenameBranch)
-				if err := self.c.Git().Branch.Rename(branch.Name, helpers.SanitizedBranchName(newBranchName)); err != nil {
+				if err := self.c.Git().Branch.Rename(branch.Name,
+					helpers.SanitizedBranchName(newBranchName)); err != nil {
 					return err
 				}
 
@@ -842,7 +881,8 @@ func (self *BranchesController) createPullRequestMenu(selectedBranch *models.Bra
 
 	menuItems = append(menuItems, menuItemsForBranch(selectedBranch)...)
 
-	return self.c.Menu(types.CreateMenuOptions{Title: fmt.Sprint(self.c.Tr.CreatePullRequestOptions), Items: menuItems})
+	return self.c.Menu(types.CreateMenuOptions{Title: fmt.Sprint(
+		self.c.Tr.CreatePullRequestOptions), Items: menuItems})
 }
 
 func (self *BranchesController) promptForTargetBranchNameAndCreatePullRequest(fromBranch *models.Branch, toRemote string) error {

@@ -13,9 +13,10 @@ import (
 
 	"github.com/cli/go-gh/v2/pkg/auth"
 	gogit "github.com/jesseduffield/go-git/v5"
-	"github.com/jesseduffield/lazygit/pkg/commands/models"
 	"github.com/samber/lo"
 	"golang.org/x/sync/errgroup"
+
+	"github.com/jesseduffield/lazygit/pkg/commands/models"
 )
 
 type GitHubCommands struct {
@@ -69,6 +70,7 @@ type PullRequestNode struct {
 	Url                 string                `json:"url"`
 	HeadRepositoryOwner GithubRepositoryOwner `json:"headRepositoryOwner"`
 	State               string                `json:"state"`
+	IsDraft             bool                  `json:"isDraft"`
 }
 
 type GithubRepositoryOwner struct {
@@ -88,6 +90,7 @@ func fetchPullRequestsQuery(branches []string, owner string, repo string) string
           title
           headRefName
           state
+					isDraft
           number
           url
           headRepositoryOwner {
@@ -213,6 +216,7 @@ func (self *GitHubCommands) FetchRecentPRsAux(repoOwner string, repoName string,
 				Number:      node.Number,
 				Title:       node.Title,
 				State:       node.State,
+				IsDraft:     node.IsDraft,
 				Url:         node.Url,
 				HeadRepositoryOwner: models.GithubRepositoryOwner{
 					Login: node.HeadRepositoryOwner.Login,

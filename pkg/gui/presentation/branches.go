@@ -6,6 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mattn/go-runewidth"
+	"github.com/samber/lo"
+
 	"github.com/jesseduffield/lazygit/pkg/commands/git_commands"
 	"github.com/jesseduffield/lazygit/pkg/commands/models"
 	"github.com/jesseduffield/lazygit/pkg/config"
@@ -15,8 +18,6 @@ import (
 	"github.com/jesseduffield/lazygit/pkg/i18n"
 	"github.com/jesseduffield/lazygit/pkg/theme"
 	"github.com/jesseduffield/lazygit/pkg/utils"
-	"github.com/mattn/go-runewidth"
-	"github.com/samber/lo"
 )
 
 type colorMatcher struct {
@@ -46,7 +47,8 @@ func GetBranchListDisplayStrings(
 
 	return lo.Map(branches, func(branch *models.Branch, _ int) []string {
 		diffed := branch.Name == diffName
-		return getBranchDisplayStrings(branch, getItemOperation(branch), fullDescription, diffed, viewWidth, tr, userConfig, worktrees, time.Now(), prs)
+		return getBranchDisplayStrings(branch, getItemOperation(branch), fullDescription,
+			diffed, viewWidth, tr, userConfig, worktrees, time.Now(), prs)
 	})
 }
 
@@ -127,9 +129,9 @@ func getBranchDisplayStrings(
 	pr, hasPr := prs[b.Name]
 	if hasPr {
 		if icons.IsIconEnabled() {
-			res = append(res, prColor(pr.State).Sprint(icons.IconForRemoteUrl(pr.Url)))
+			res = append(res, prColor(pr.State, pr.IsDraft).Sprint(icons.IconForRemoteUrl(pr.Url)))
 		} else {
-			res = append(res, prColor(pr.State).Sprint("⬤"))
+			res = append(res, prColor(pr.State, pr.IsDraft).Sprint("⬤"))
 		}
 	} else {
 		if icons.IsIconEnabled() {
@@ -232,7 +234,8 @@ func divergenceStr(
 	userConfig *config.UserConfig,
 ) string {
 	result := ""
-	if ItemOperationToString(itemOperation, tr) == "" && userConfig.Gui.ShowDivergenceFromBaseBranch != "none" {
+	if ItemOperationToString(itemOperation, tr) == "" &&
+		userConfig.Gui.ShowDivergenceFromBaseBranch != "none" {
 		behind := branch.BehindBaseBranch.Load()
 		if behind != 0 {
 			if userConfig.Gui.ShowDivergenceFromBaseBranch == "arrowAndNumber" {
@@ -261,10 +264,14 @@ func SetCustomBranches(customBranchColors map[string]string, isRegex bool) {
 // 	return ("")
 // }
 
-func prColor(state string) style.TextStyle {
+func prColor(state string, isDraft bool) style.TextStyle {
+	if isDraft {
+		return style.FgBlackLighter
+	}
+
 	switch state {
 	case "OPEN":
-		return style.FgGreen
+		return style.FgBlue
 	case "CLOSED":
 		return style.FgRed
 	case "MERGED":
